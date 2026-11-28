@@ -27,7 +27,9 @@ class OverlayService : Service() {
 
     companion object {
         const val ACTION_FECHAR = "com.exemplo.gravadorloopback.FECHAR"
-        private const val CANAL = "botao"
+
+        /** O botão flutuante está ativo (usado para manter a notificação única correta). */
+        @Volatile var ativo = false
     }
 
     private lateinit var wm: WindowManager
@@ -43,6 +45,7 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_FECHAR) {
+            ativo = false
             if (RecorderService.gravando || RecorderService.projecaoAtiva) {
                 // Salva a gravação em andamento (se houver) e libera a autorização de captura
                 startService(
@@ -54,36 +57,18 @@ class OverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        ativo = true
         iniciarForeground()
         if (botao == null) criarBotao()
         return START_NOT_STICKY
     }
 
     private fun iniciarForeground() {
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CANAL, "Botão flutuante", NotificationManager.IMPORTANCE_LOW)
-        )
-        val pi = PendingIntent.getService(
-            this, 0,
-            Intent(this, OverlayService::class.java).setAction(ACTION_FECHAR),
-            PendingIntent.FLAG_IMMUTABLE
-        )
-        val fechar = Notification.Action.Builder(
-            Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
-            "Fechar botão", pi
-        ).build()
-        val notificacao = Notification.Builder(this, CANAL)
-            .setContentTitle("Gravador Loopback")
-            .setContentText("Botão flutuante ativo")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setOngoing(true)
-            .addAction(fechar)
-            .build()
+        val notificacao = Notificacoes.construir(this, "Botão flutuante ativo")
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(2, notificacao, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            startForeground(Notificacoes.ID, notificacao, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
-            startForeground(2, notificacao)
+            startForeground(Notificacoes.ID, notificacao)
         }
     }
 
@@ -190,6 +175,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        ativo = false
         botao?.let {
             try { wm.removeView(it) } catch (_: Exception) {}
         }

@@ -43,8 +43,7 @@ class RecorderService : Service() {
         const val ACTION_ENCERRAR = "com.exemplo.gravadorloopback.ENCERRAR"
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
-        private const val CANAL = "gravacao"
-        private const val ID_NOTIFICACAO = 3
+        private const val ID_NOTIFICACAO = Notificacoes.ID
 
         /** Há uma gravação em andamento. */
         @Volatile var gravando = false
@@ -92,23 +91,9 @@ class RecorderService : Service() {
         return am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
     }
 
-    private fun criarNotificacao(texto: String): Notification {
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CANAL, "Gravação", NotificationManager.IMPORTANCE_LOW)
-        )
-        return Notification.Builder(this, CANAL)
-            .setContentTitle("Gravador Loopback")
-            .setContentText(texto)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setOngoing(true)
-            .build()
-    }
+    private fun criarNotificacao(texto: String): Notification = Notificacoes.construir(this, texto)
 
-    private fun atualizarNotificacao(texto: String) {
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(ID_NOTIFICACAO, criarNotificacao(texto))
-    }
+    private fun atualizarNotificacao(texto: String) = Notificacoes.atualizar(this, texto)
 
     private fun aoIniciar(intent: Intent) {
         if (gravando) return
@@ -332,6 +317,8 @@ class RecorderService : Service() {
             if (mensagem != null) Toast.makeText(this, mensagem, Toast.LENGTH_LONG).show()
             ouvinte?.invoke(false, null)
             stopForeground(STOP_FOREGROUND_REMOVE)
+            // O botão flutuante usa a mesma notificação: se ele continua ativo, ela precisa ficar
+            if (OverlayService.ativo) Notificacoes.atualizar(this, "Botão flutuante ativo")
             stopSelf()
         }
     }
