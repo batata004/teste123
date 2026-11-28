@@ -41,6 +41,7 @@ class RecorderService : Service() {
         const val ACTION_START = "com.exemplo.gravadorloopback.START"
         const val ACTION_STOP = "com.exemplo.gravadorloopback.STOP"
         const val ACTION_ENCERRAR = "com.exemplo.gravadorloopback.ENCERRAR"
+        const val ACTION_CANCELAR = "com.exemplo.gravadorloopback.CANCELAR"
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         private const val ID_NOTIFICACAO = Notificacoes.ID
@@ -63,6 +64,7 @@ class RecorderService : Service() {
     @Volatile private var projection: MediaProjection? = null
     @Volatile private var thread: Thread? = null
     @Volatile private var encerrarAposGravar = false
+    @Volatile private var cancelarGravacao = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -72,6 +74,13 @@ class RecorderService : Service() {
             ACTION_STOP -> {
                 gravando = false
                 if (thread == null && !projecaoAtiva) stopSelf()
+            }
+            ACTION_CANCELAR -> {
+                // Para a gravação e descarta o que foi gravado (a autorização continua ativa)
+                if (gravando) {
+                    cancelarGravacao = true
+                    gravando = false
+                }
             }
             ACTION_ENCERRAR -> {
                 if (gravando) {
@@ -202,6 +211,7 @@ class RecorderService : Service() {
                 return
             }
 
+            cancelarGravacao = false
             gravando = true
             rec.startRecording()
             thread = Thread { gravar(rec, tamanhoBuf) }.also { it.start() }
@@ -236,14 +246,20 @@ class RecorderService : Service() {
         rec.release()
         gravando = false
 
-        val nome = try { salvar(tmp, total) } catch (_: Exception) { null }
+        val cancelada = cancelarGravacao
+        cancelarGravacao = false
+        val nome = if (cancelada) null else try { salvar(tmp, total) } catch (_: Exception) { null }
         tmp.delete()
         thread = null
 
         main.post {
             Toast.makeText(
                 this,
-                if (nome != null) "Salvo: $nome ($taxa Hz)" else "Nada gravado (sem áudio capturável)",
+                when {
+                    cancelada -> "Gravação descartada"
+                    nome != null -> "Salvo: $nome"
+                    else -> "Nada gravado (sem áudio capturável)"
+                },
                 Toast.LENGTH_LONG
             ).show()
             if (encerrarAposGravar || projection == null) {
@@ -262,8 +278,8 @@ class RecorderService : Service() {
 
         val prefs = getSharedPreferences("gravador", MODE_PRIVATE)
         val numero = prefs.getInt("contador", 0) + 1
-        val dataHora = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.getDefault()).format(Date())
-        val nome = String.format(Locale.US, "gravacao_%03d_%s.wav", numero, dataHora)
+        val hora = SimpleDateFormat("HH-mm-ss", Locale.getDefault()).format(Date())
+        val nome = String.format(Locale.US, "%03d_%s_%dHz.wav", numero, hora, taxa)
 
         val valores = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, nome)

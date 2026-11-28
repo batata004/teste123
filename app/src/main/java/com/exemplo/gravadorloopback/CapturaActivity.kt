@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 
@@ -39,8 +41,15 @@ class CapturaActivity : Activity() {
 
     private fun pedirCaptura() {
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val intentCaptura = if (Build.VERSION.SDK_INT >= 34) {
+            // Android 14+: oferece só "tela inteira". A opção "um app" do Android não filtra
+            // o áudio (ele é sempre o de todos os apps), então não faz sentido mostrá-la.
+            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mpm.createScreenCaptureIntent()
+        }
         @Suppress("DEPRECATION")
-        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURA)
+        startActivityForResult(intentCaptura, REQ_CAPTURA)
     }
 
     @Suppress("DEPRECATION")

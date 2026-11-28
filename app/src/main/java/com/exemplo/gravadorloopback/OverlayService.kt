@@ -1,40 +1,42 @@
 package com.exemplo.gravadorloopback
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.TextView
 import kotlin.math.abs
 
-/** Botão flutuante arrastável que liga/desliga a gravação. */
+/**
+ * Botão flutuante arrastável.
+ * - Toque rápido: inicia / para e salva a gravação.
+ * - Segurar mais de 2 s durante a gravação: aparece o X; ao soltar, cancela e descarta.
+ */
 class OverlayService : Service() {
 
     companion object {
         const val ACTION_FECHAR = "com.exemplo.gravadorloopback.FECHAR"
+        private const val TEMPO_CANCELAR_MS = 2000L
 
         /** O botão flutuante está ativo (usado para manter a notificação única correta). */
         @Volatile var ativo = false
     }
 
     private lateinit var wm: WindowManager
-    private var botao: TextView? = null
+    private var botao: BotaoView? = null
     private val tamanho by lazy { (64 * resources.displayMetrics.density).toInt() }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var aoSegurar: Runnable? = null
+    private var cancelando = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -87,12 +89,7 @@ class OverlayService : Service() {
             y = prefs.getInt("pos_y", dm.heightPixels / 3)
         }
 
-        val v = TextView(this).apply {
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-        }
+        val v = BotaoView(this)
         botao = v
         configurarToque(v, lp)
         atualizarVisual(RecorderService.gravando)
@@ -102,16 +99,17 @@ class OverlayService : Service() {
     }
 
     private fun atualizarVisual(gravando: Boolean) {
-        val v = botao ?: return
-        v.text = if (gravando) "■" else "REC"
-        v.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (gravando) Color.parseColor("#E6D32F2F") else Color.parseColor("#E6444444"))
-            setStroke(3, Color.WHITE)
-        }
+        // Enquanto o X está na tela (segurando), o visual não muda por baixo do dedo
+        if (cancelando && gravando) return
+        botao?.estado = if (gravando) BotaoView.Estado.GRAVANDO else BotaoView.Estado.PARADO
     }
 
-    private fun configurarToque(v: View, lp: WindowManager.LayoutParams) {
+    private fun pararEspera() {
+        aoSegurar?.let { handler.removeCallbacks(it) }
+        aoSegurar = null
+    }
+
+    private fun configurarToque(v: BotaoView, lp: WindowManager.LayoutParams) {
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         val dm = resources.displayMetrics
         var iniX = 0
@@ -128,12 +126,34 @@ class OverlayService : Service() {
                     toqueX = e.rawX
                     toqueY = e.rawY
                     arrastando = false
+                    cancelando = false
+
+                    // Só durante a gravação: segurar 2 s mostra o X (soltar = descartar)
+                    if (RecorderService.gravando) {
+                        val r = Runnable {
+                            if (RecorderService.gravando && !arrastando) {
+                                cancelando = true
+                                v.estado = BotaoView.Estado.CANCELANDO
+                                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            }
+                        }
+                        aoSegurar = r
+                        handler.postDelayed(r, TEMPO_CANCELAR_MS)
+                    }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - toqueX
                     val dy = e.rawY - toqueY
-                    if (!arrastando && (abs(dx) > slop || abs(dy) > slop)) arrastando = true
+                    if (!arrastando && (abs(dx) > slop || abs(dy) > slop)) {
+                        // Arrastar cancela a espera e também desfaz o X, se já estava aparecendo
+                        arrastando = true
+                        pararEspera()
+                        if (cancelando) {
+                            cancelando = false
+                            atualizarVisual(RecorderService.gravando)
+                        }
+                    }
                     if (arrastando) {
                         lp.x = (iniX + dx.toInt()).coerceIn(0, dm.widthPixels - tamanho)
                         lp.y = (iniY + dy.toInt()).coerceIn(0, dm.heightPixels - tamanho)
@@ -142,14 +162,33 @@ class OverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (arrastando) {
-                        getSharedPreferences("gravador", MODE_PRIVATE).edit()
-                            .putInt("pos_x", lp.x)
-                            .putInt("pos_y", lp.y)
-                            .apply()
-                    } else {
-                        aoTocar()
+                    pararEspera()
+                    val deveCancelar = cancelando
+                    cancelando = false
+                    when {
+                        arrastando -> {
+                            getSharedPreferences("gravador", MODE_PRIVATE).edit()
+                                .putInt("pos_x", lp.x)
+                                .putInt("pos_y", lp.y)
+                                .apply()
+                        }
+                        deveCancelar -> {
+                            // Soltou depois de 2 s com o X na tela: descarta a gravação
+                            startService(
+                                Intent(this, RecorderService::class.java)
+                                    .setAction(RecorderService.ACTION_CANCELAR)
+                            )
+                        }
+                        else -> aoTocar()
                     }
+                    atualizarVisual(RecorderService.gravando)
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    // O sistema tomou o toque: não faz nada e restaura o visual
+                    pararEspera()
+                    cancelando = false
+                    atualizarVisual(RecorderService.gravando)
                     true
                 }
                 else -> false
@@ -176,6 +215,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         ativo = false
+        pararEspera()
         botao?.let {
             try { wm.removeView(it) } catch (_: Exception) {}
         }
