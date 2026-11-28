@@ -43,9 +43,11 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_FECHAR) {
-            if (RecorderService.gravando) {
+            if (RecorderService.gravando || RecorderService.projecaoAtiva) {
+                // Salva a gravação em andamento (se houver) e libera a autorização de captura
                 startService(
-                    Intent(this, RecorderService::class.java).setAction(RecorderService.ACTION_STOP)
+                    Intent(this, RecorderService::class.java)
+                        .setAction(RecorderService.ACTION_ENCERRAR)
                 )
             }
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -171,12 +173,17 @@ class OverlayService : Service() {
     }
 
     private fun aoTocar() {
-        if (RecorderService.gravando) {
-            startService(
+        when {
+            // Gravando: para e salva
+            RecorderService.gravando -> startService(
                 Intent(this, RecorderService::class.java).setAction(RecorderService.ACTION_STOP)
             )
-        } else {
-            startActivity(
+            // Autorização ainda ativa: grava de novo sem pedir permissão
+            RecorderService.projecaoAtiva -> startService(
+                Intent(this, RecorderService::class.java).setAction(RecorderService.ACTION_START)
+            )
+            // Primeira gravação da sessão: pede a autorização ao Android
+            else -> startActivity(
                 Intent(this, CapturaActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         }

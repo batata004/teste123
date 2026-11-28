@@ -31,16 +31,27 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Mantém a autorização de captura (MediaProjection) viva entre gravações:
+ * o diálogo do Android só aparece na primeira gravação da sessão.
+ */
 class RecorderService : Service() {
 
     companion object {
         const val ACTION_START = "com.exemplo.gravadorloopback.START"
         const val ACTION_STOP = "com.exemplo.gravadorloopback.STOP"
+        const val ACTION_ENCERRAR = "com.exemplo.gravadorloopback.ENCERRAR"
         const val EXTRA_CODE = "code"
         const val EXTRA_DATA = "data"
         private const val CANAL = "gravacao"
+        private const val ID_NOTIFICACAO = 3
 
+        /** Há uma gravação em andamento. */
         @Volatile var gravando = false
+
+        /** A autorização de captura está ativa (próxima gravação não pede permissão). */
+        @Volatile var projecaoAtiva = false
+
         @Volatile var ouvinte: ((Boolean, String?) -> Unit)? = null
     }
 
@@ -50,17 +61,26 @@ class RecorderService : Service() {
     private var taxa = 48000
 
     private val main = Handler(Looper.getMainLooper())
-    private var projection: MediaProjection? = null
-    private var thread: Thread? = null
+    @Volatile private var projection: MediaProjection? = null
+    @Volatile private var thread: Thread? = null
+    @Volatile private var encerrarAposGravar = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> iniciar(intent)
+            ACTION_START -> aoIniciar(intent)
             ACTION_STOP -> {
                 gravando = false
-                if (thread == null) stopSelf()
+                if (thread == null && !projecaoAtiva) stopSelf()
+            }
+            ACTION_ENCERRAR -> {
+                if (gravando) {
+                    encerrarAposGravar = true
+                    gravando = false
+                } else {
+                    encerrarServico()
+                }
             }
         }
         return START_NOT_STICKY
@@ -72,39 +92,86 @@ class RecorderService : Service() {
         return am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 48000
     }
 
-    private fun iniciar(intent: Intent) {
-        if (gravando) return
-
+    private fun criarNotificacao(texto: String): Notification {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(CANAL, "Gravação", NotificationManager.IMPORTANCE_LOW)
         )
-        val notificacao = Notification.Builder(this, CANAL)
-            .setContentTitle("Gravando áudio interno")
+        return Notification.Builder(this, CANAL)
+            .setContentTitle("Gravador Loopback")
+            .setContentText(texto)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .build()
+    }
+
+    private fun atualizarNotificacao(texto: String) {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(ID_NOTIFICACAO, criarNotificacao(texto))
+    }
+
+    private fun aoIniciar(intent: Intent) {
+        if (gravando) return
+
+        if (intent.hasExtra(EXTRA_DATA)) {
+            // Nova autorização vinda do diálogo do Android
+            if (!prepararProjecao(intent)) return
+        } else if (projection == null) {
+            // Autorização expirou: o próximo toque no botão volta a pedir
+            projecaoAtiva = false
+            Toast.makeText(this, "Autorização expirada. Toque no botão de novo.", Toast.LENGTH_LONG).show()
+            ouvinte?.invoke(false, null)
+            stopSelf()
+            return
+        }
+        iniciarGravacao()
+    }
+
+    private fun prepararProjecao(intent: Intent): Boolean {
         // Precisa estar em primeiro plano ANTES de obter a MediaProjection
-        startForeground(3, notificacao, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        startForeground(
+            ID_NOTIFICACAO, criarNotificacao("Autorizando captura..."),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        )
 
         val code = intent.getIntExtra(EXTRA_CODE, Activity.RESULT_CANCELED)
         @Suppress("DEPRECATION")
         val dados = intent.getParcelableExtra<Intent>(EXTRA_DATA)
         if (dados == null) {
-            falhar("Sem dados de captura")
-            return
+            encerrarServico("Sem dados de captura")
+            return false
         }
 
-        try {
+        return try {
             val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val proj = mpm.getMediaProjection(code, dados)
             proj.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    gravando = false
+                    // Se projection já é nulo, fomos nós que paramos
+                    if (projection == null) return
+                    projection = null
+                    projecaoAtiva = false
+                    if (gravando) {
+                        gravando = false // a thread finaliza e encerra o serviço
+                    } else {
+                        encerrarServico()
+                    }
                 }
             }, main)
             projection = proj
+            projecaoAtiva = true
+            true
+        } catch (e: Exception) {
+            encerrarServico("Erro: ${e.message}")
+            false
+        }
+    }
 
+    private fun iniciarGravacao() {
+        val proj = projection ?: return
+        atualizarNotificacao("Gravando áudio interno")
+
+        try {
             val cfg = AudioPlaybackCaptureConfiguration.Builder(proj)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
@@ -145,7 +212,8 @@ class RecorderService : Service() {
             }
 
             if (rec == null) {
-                falhar("Não foi possível inicializar a captura de áudio")
+                // Autorização possivelmente inválida: encerra a sessão, o próximo toque pede de novo
+                encerrarServico("Não foi possível iniciar a captura. Toque de novo para autorizar.")
                 return
             }
 
@@ -154,7 +222,7 @@ class RecorderService : Service() {
             thread = Thread { gravar(rec, tamanhoBuf) }.also { it.start() }
             ouvinte?.invoke(true, null)
         } catch (e: Exception) {
-            falhar("Erro: ${e.message}")
+            encerrarServico("Erro: ${e.message}")
         }
     }
 
@@ -181,8 +249,6 @@ class RecorderService : Service() {
 
         try { rec.stop() } catch (_: Exception) {}
         rec.release()
-        projection?.stop()
-        projection = null
         gravando = false
 
         val nome = try { salvar(tmp, total) } catch (_: Exception) { null }
@@ -195,9 +261,14 @@ class RecorderService : Service() {
                 if (nome != null) "Salvo: $nome ($taxa Hz)" else "Nada gravado (sem áudio capturável)",
                 Toast.LENGTH_LONG
             ).show()
-            ouvinte?.invoke(false, nome)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            if (encerrarAposGravar || projection == null) {
+                encerrarAposGravar = false
+                encerrarServico()
+            } else {
+                // Mantém a autorização viva para a próxima gravação
+                atualizarNotificacao("Pronto para gravar")
+                ouvinte?.invoke(false, nome)
+            }
         }
     }
 
@@ -250,12 +321,15 @@ class RecorderService : Service() {
         }.array()
     }
 
-    private fun falhar(mensagem: String) {
+    /** Encerra a sessão inteira: solta a autorização de captura e fecha o serviço. */
+    private fun encerrarServico(mensagem: String? = null) {
         gravando = false
-        projection?.stop()
+        projecaoAtiva = false
+        val p = projection
         projection = null
+        try { p?.stop() } catch (_: Exception) {}
         main.post {
-            Toast.makeText(this, mensagem, Toast.LENGTH_LONG).show()
+            if (mensagem != null) Toast.makeText(this, mensagem, Toast.LENGTH_LONG).show()
             ouvinte?.invoke(false, null)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
