@@ -18,13 +18,13 @@ import kotlin.math.abs
 /**
  * Botão flutuante arrastável.
  * - Toque rápido: inicia / para e salva a gravação.
- * - Segurar mais de 2 s durante a gravação: aparece o X; ao soltar, cancela e descarta.
+ * - Segurar mais de 1 s durante a gravação: aparece o X; ao soltar, cancela e descarta.
  */
 class OverlayService : Service() {
 
     companion object {
         const val ACTION_FECHAR = "com.gravadorloopback.FECHAR"
-        private const val TEMPO_CANCELAR_MS = 2000L
+        private const val TEMPO_CANCELAR_MS = 1000L
 
         /** O botão flutuante está ativo (usado para manter a notificação única correta). */
         @Volatile var ativo = false
@@ -128,7 +128,7 @@ class OverlayService : Service() {
                     arrastando = false
                     cancelando = false
 
-                    // Só durante a gravação: segurar 2 s mostra o X (soltar = descartar)
+                    // Só durante a gravação: segurar 1 s mostra o X (soltar = descartar)
                     if (RecorderService.gravando) {
                         val r = Runnable {
                             if (RecorderService.gravando && !arrastando) {
@@ -171,17 +171,27 @@ class OverlayService : Service() {
                                 .putInt("pos_x", lp.x)
                                 .putInt("pos_y", lp.y)
                                 .apply()
+                            atualizarVisual(RecorderService.gravando)
                         }
                         deveCancelar -> {
-                            // Soltou depois de 2 s com o X na tela: descarta a gravação
-                            startService(
-                                Intent(this, RecorderService::class.java)
-                                    .setAction(RecorderService.ACTION_CANCELAR)
-                            )
+                            if (RecorderService.gravando) {
+                                // Soltou depois de 1 s com o X na tela: descarta a gravação.
+                                // O X continua na tela até a gravação ser descartada; aí o
+                                // serviço avisa e o botão volta direto para o REC (sem mostrar STOP).
+                                startService(
+                                    Intent(this, RecorderService::class.java)
+                                        .setAction(RecorderService.ACTION_CANCELAR)
+                                )
+                            } else {
+                                // A gravação já tinha terminado enquanto você segurava
+                                atualizarVisual(false)
+                            }
                         }
-                        else -> aoTocar()
+                        else -> {
+                            aoTocar()
+                            atualizarVisual(RecorderService.gravando)
+                        }
                     }
-                    atualizarVisual(RecorderService.gravando)
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
