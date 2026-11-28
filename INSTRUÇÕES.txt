@@ -1,0 +1,12 @@
+Este aplicativo foi criado através do prompt disponível em "https://claude.ai/chat/9bfd7ed3-8593-4cad-a556-23b99afcc184".
+
+Em resumo: 
+
+1) crie um repositório no GitHub clicando em "+" -> "New repository" -> digite um nome qualquer para o repositório -> "Create repository" -> na tela seguinte procure por "uploading an existing file" (que deverá redirecionar para uma URL similar a "https://github.com/batata004/NOME_REPOSITÓRIO/upload"), faça upload dos arquivos deste aplicativo arrastando todo o conteúdo do diretório pai deste arquivo para dentro do GitHub (cuidado pois o arquivo ".github/workflows/build.yml" provavelmente não será enviado e precisará ser criado manualmente pois um dos diretórios pai desse arquivo começa com "." e o Chrome não envia esse tipo de diretório) e depois utiliza-se a opção "Actions" -> "Build APK" para gerar o arquivo "*.apk". Ao final pode-se instalar esse aplicativo no celular;
+
+2) o Android em suas versões mais recentes tem dificultado a instalação e concessão de permissões de aplicativos instalados por fora da "Google Play Store", ainda assim basta clicar em algumas opções que ao final será possível instalar e utilizar este aplicativo normalmente. Basicamente, deve-se abrir o aplicativo "Google Play Store" -> foto do perfil -> "Play Protect" -> "Engrenagem" -> "Verificar apps com o Play Protect" -> "Pausar" -> após isso será possível instalar o aplicativo;
+
+3) abaixo constam os arquivos mais importantes e que provavelmente serão utilizados com mais frequência caso deseje alterar alguma funcionalidade:
+
+	Z:\htdocs\economizafloripa.com.br\algoritmo\aplicativo_android\app\src\main\java\com\tratarnotificacoes\NotificationSvc.kt
+	Z:\htdocs\economizafloripa.com.br\algoritmo\aplicativo_android\app\src\main\java\com\tratarnotificacoes\MainActivity.kt
