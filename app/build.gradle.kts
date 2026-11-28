@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.exemplo.gravadorloopback"
+    namespace = "com.gravadorloopback"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.exemplo.gravadorloopback"
+        applicationId = "com.gravadorloopback"
         minSdk = 29
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
